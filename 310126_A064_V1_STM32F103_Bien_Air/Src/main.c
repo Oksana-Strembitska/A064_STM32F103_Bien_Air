@@ -1,9 +1,9 @@
 /* USER CODE BEGIN Header */
 /**
   ******************************************************************************
-  * @file           : STM32F103_CAN_chair_A027_V3_COAG.c
-  * @brief          : Program for chair board and pedal Board AEGA 5.139.027/3
-											with coagulator
+  * @file           : STM32F103_CAN_chair_A064_V1_Bien_Air+pedal.c
+  * @brief          : Program for chair board AEGA 5.139.064 with Bien Air
+											platform and CAN pedal
   ******************************************************************************
  */
 /* USER CODE END Header */
@@ -12,7 +12,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "crc.h" // розрахунок контрольної суми
 #include "io.h" // порти вводу / виводу
 /* USER CODE END Includes */
 
@@ -37,52 +36,24 @@ ADC_HandleTypeDef hadc2;
 CAN_HandleTypeDef hcan;
 
 /* USER CODE BEGIN PV */
-void decodeDataChairBuffRx (uint8_t *dataChairBuffRx);	// функція для обробки змінної data_chair - формування відповіді data_chair_answer
-void SLIP_AddCrcToFrame( uint8_t *frame, uint16_t *size); // функція для розрахунку контрольної суми
-void decodeDataPedalONOFF (uint8_t *dataPedalONOFF); // фунуція для обробки стану педалі з А025
+uint32_t dataBienAirBuffTx [255] = {0}; // дані про стан кнопок пульта для chair
+uint32_t dataBienAirBuffHolder [255] = {0}; // стан тримачів для платформи Bien Air
+
+void decodeBienAirBuffRx (uint32_t *dataBienAirBuffRx);	// робота з прийнятим повідомленням data_Bien_Air
+void decodeBienAirBuffHolder (uint32_t *dataBienAirBuffHolder); // робота зі станом інструментів на платфлормі Bien Air
 
 CAN_TxHeaderTypeDef TxHeader; // вихідний буфер CAN_Tx
 CAN_RxHeaderTypeDef RxHeader; // вхідний буфер CAN_Rx
 
-uint8_t len = 0; // лічильний для прийнятих байтів
-uint8_t CAN_status_OK = 0; // прапорець, який сигналізує про наявність даних по CAN
-uint8_t CANRxDataChairNOT_OK = 0; // прапорець, який сигналізує про наявність даних по CAN
-
-uint8_t dataChairBuffRx [255] = {0}; // буфер data_chair - буфер, який містить інформацію про поточний стан кнопок, які керують кріслом, LIGHT ON, WATER F та WATER S
-uint8_t dataChairAnswerBuffTx [255] = {0}; // буфер data_chair_answer - підтвердження отримання буфера data_chair
-uint8_t dataPedalBuffTx [255] = {0}; // буфер data_pedal - буфер, який містить інформацію про стан функцій педалі ADC, Pedal ON/OFF, CHIP, SPRAY
-uint8_t dataResetBuffRx [255] = {0};
-uint8_t dataBuffRx [255] = {0};
-uint8_t dataSPRAYBuffTx [255] = {0};
-uint8_t dataPedalONOFF [255] = {0}; // буфер для прийому даних по стану педалі з А025
+uint32_t dataBienAirBuffRx [255] = {0}; // дані про стан кнопок пульта для chair
 
 uint32_t TxMailBox = 0; // Mailbox для відправки даних по CAN
 uint8_t canRxBuffer [255] = {0}; // буфер для прийому даних по CAN
 uint8_t canTxBuffer [255] = {0}; // буфер для передачі даних по CAN
 
-uint16_t adcResult = 0; // дані, які отримано з АЦП 12-бітного
-uint8_t dataResult = 0; // дані, які приведено до АЦП 8-бітного
+uint8_t canTxPedal [255] = {0};
 
-uint8_t button_push_pedal = 0; // стан кнопки Pedal_ON/OFF / Педаль ВКЛ./ВиКЛ.
-uint8_t button_push_CHIP = 0; // стан кнопки CHIP / ПРОДУВКА
-uint8_t butto_push_SPRAY = 0; // стан кнопки SPRAY / СПРЕЙ
-
-uint8_t button_push_pedal_sent = 0; // змінна, що відповідає за стан кнопки Pedal_ON/OFF / Педаль ВКЛ./ВиКЛ.
-uint8_t button_push_CHIP_sent = 0; //змінна, що відповідає за стан кнопки CHIP / ПРОДУВКА
-uint8_t button_push_SPRAY_sent = 0; // змінна, що відповідає за стан кнопки SPRAY / СПРЕЙ
-
-uint8_t stateButtSPRAY = 1; // стан кнопки SPRAY / СПРЕЙ
-
-uint8_t sent_data = 0; // стан натискання кнопок педалі
-
-uint8_t len_pedal = 0; // лічильник для надсилання даних про стан всіх кнопок педалі
-uint8_t len_chip_spray = 0; // лічильник для надсилання даних тільки про стан кнопок CHIP та SPRAY
-
-uint8_t flag_rx_a025 = 0; // прапорець по педалі - прийом або передача 
-uint8_t pedal_on_off_a025 = 0; // стан натискання кнопки педалі на А025
-
-uint32_t timeStatus = 0;
-uint32_t tim_data_answer = 0;
+uint8_t len = 0; // лічильник прийнятих даних по CAN
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -97,209 +68,222 @@ static void MX_CAN_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-uint8_t data_chair_OK = 0; // прапорець, що сигналізує про те, що прийом / передача даних по CAN пройшли успішно
-uint8_t data_chair_NOT_OK = 0; // прапорець, що сигналізує про перехід до стану, коли світлодіод мигає із фіксованою частотою - помилка по CAN
+uint8_t index_F = 0; // перша частина індексу посилки для chair
+uint8_t index_L = 0; // друга частина індексу посилки для chair
+uint8_t subindex_F = 0; // перша частина субіндексу посилки для chair
+uint8_t subindex_L = 0; // друга частина субіндексу посилки для chair
+uint8_t data_chair = 0; // дані про функції крісла HOME POSITION, CHAIR UP, CHAIR DOWN, BACKREST UP, BACKREST DOWN, SPITTON, MEMORY1, MEMORY2
+uint8_t data_light_water_chair = 0; //  дані про функції крісла MEMORY3, світильник LIGHT, плювальницю WATER F, WATER S
+uint8_t data_reserved = 0; // резервний байт
+uint8_t data_res_surgery = 0; // резервний байт
 
-uint8_t stateChairDown = 0; // стан байта, що відповідає за стан кнопки CHAIR DOWN / КРІСЛО ВНиЗ
-uint8_t stateChairUp = 0; // стан байта, що відповідає за стан кнопопки CHAIR UP / КРІСЛО ВВЕРХ
-uint8_t stateBackrestUp = 0; // стан байта, що відповідає за стан кнопки BACKREST UP / СПиНКА ВВЕРХ
-uint8_t stateBackrestDown = 0; // стан байта, що відповідає за стан кнопки BACKREST DOWN / СПиНКА ВНиЗ
-uint8_t stateSpittoon = 0; // стан байта, що відповідає за стан кнопки SPITTOON / СПЛЬОВУВАННЯ
-uint8_t stateA = 0; // стан байта, що відповідає за стан кнопки А
-uint8_t stateB = 0; // стан байта, що відповідає за стан кнопки В
-uint8_t stateLightOn; // стан байта, що відповідає за стан кнопки LIGHT ON / СВІТиЛЬНиК
-uint8_t stateWaterF; // стан байта, що відповідає за стан кнопки WATER F / НАПОВНЕННЯ СКЛЯНКи
-uint8_t stateWaterS; // стан байта, що відповідає за стан кнопки WATER S / ЗМиВ ПЛЮВАЛЬНи0ЦІ
-uint8_t state_data_chair = 0; // прапорець, який використовується для переходу до формування буфера data_chair_answer
+uint8_t state_masage = 0; // прапорець, який сигналізує, що дані по CAN отримані правильні
 
-uint16_t dataChairRxCRC = 0; // отримана у data_chair контрольна сума CRC
-uint16_t dataChairCalcCRC = 0; // розрахована для data_chair контрольна сума CRC
+uint8_t index_F_holder = 0;
+uint8_t index_L_holder = 0;
+uint8_t subindex_lolder = 0;
+uint8_t holder_state = 0;
 
-/*Стан натискання педалі отриманий з А025*/
-void decodeDataPedalONOFF (uint8_t *dataPedalONOFF)
-{
-	if (dataPedalONOFF [0] != 0x00 && dataPedalONOFF [1] != 0x00 && dataPedalONOFF [7] != 0x00)
-	{
-		if (dataPedalONOFF [2] == 0x80)
-		{
-			pedal_on_off_a025 = 0;
-		}			
-		else if (dataPedalONOFF [2] == 0x81)
-		{
-			pedal_on_off_a025 = 1;
-		}
-	}
-}
+uint8_t pedal_state = 0;
+uint8_t pedal_state_prev = 0;
+uint8_t button_BienAir = 0;
 
-void decodeDataBuffRx (uint8_t *dataBuffRx) // робота з прийнятим повідомленням data_reset
-{
-if (dataBuffRx [0] != 0x00 && dataBuffRx [1] != 0x00 && dataBuffRx [15] != 0x00)
-{ 
-		if (dataBuffRx [4] == 0x22)
-		{
-			butto_push_SPRAY = 1;
-			button_push_SPRAY_sent = 0x2B;
-		}
-		else if (dataBuffRx [4] == 0x00)
-		{
-			butto_push_SPRAY = 0;
-			button_push_SPRAY_sent = 0x2D;
-		}	
-	}
-}
-
-/* Робота з повідомленням про поточний стан кнопок data*/
-void decodeDataChairBuffRx (uint8_t *dataChairBuffRx) // робота з прийнятим повідомленням data_chair
-{	
-	/* Контрольна сума отримана у буфері data_chair*/
-	dataChairRxCRC = dataChairBuffRx [13];
-	dataChairRxCRC = dataChairRxCRC << 8;
-	dataChairRxCRC |= dataChairBuffRx [14];
-
-	/*Розрахунок для data_chair контрольної суми - розрахунок проводиться для прийнятого буфера*/
-	uint16_t lengDataBuffRx = 13; // довжина буфера корисних даних для розрахунку контрольної суми СRC
-	SLIP_AddCrcToFrame (dataChairBuffRx, &lengDataBuffRx); // функція для розрахунку контрольної суми CRC
+uint8_t state_CAN = 0; // прапорець, який сигналізує про наявність зв'язку по CAN
+uint8_t data_CAN_NOT_OK = 0; // прапорець, який сигналізує про те, що на протязі 3с не було даних по CAN
+uint32_t time_state_CAN = 0; // таймер для відліку часу роботи CAN
 	
-	dataChairCalcCRC = dataChairBuffRx [13];
-	dataChairCalcCRC = dataChairCalcCRC << 8;
-	dataChairCalcCRC |= dataChairBuffRx [14];
-		
-	if (dataChairCalcCRC == dataChairRxCRC) // умова виконується якщо контрольна сума CRC отримана та розрахована - співпала
-	{
-		CAN_status_OK = 1; // засвічується світлодіод, який сигналізує, що є передача даних по CAN 
-		data_chair_OK = 1; // засвічується світлодіод, який сигналізує про відправку буфера data_chair_answer та отримання буфера data_chair
-		data_chair_NOT_OK = 0; // скидається прапорець, що сигналізує про помилку прийому / передачі по CAN
-		/* Формування буфера data_chair_answer - ввідповідь на прийняте повідомлення data_chair*/
-		dataChairAnswerBuffTx [0] = 0x16;
-		dataChairAnswerBuffTx [1] = 0x06;
-		dataChairAnswerBuffTx [2] = dataChairBuffRx [13]; // в посилці надсилати контрольну суму старший байт
-		dataChairAnswerBuffTx [3] = dataChairBuffRx [14]; // в посилці надсилати контрольну суму молодший байт
-		dataChairAnswerBuffTx [4] = 0xFF;
+uint32_t tim_data_chair_ok = 0; // таймер, який використовується для відліку часу роботи із світлодіодом	
+uint32_t time_error_LED = 0; // таймер, який використовується для мигання свтлодіодом при помилці по CAN - в буфері data_chair_answer crc заповнено 0
+uint32_t tim_CAN_error = 0; //таймер для відліку 3с на початку роботи системи
+uint32_t timeRemove = 0; // відлік часу для обнулення вхідного буфера по CAN
+uint32_t timCanRxDataBienAirNOTOK = 0; // таймер для роботи із світлодіодами при помилці по CAN
+uint32_t timeStatusCAN = 0; // таймер, який відповідає за погашення світлодіода Status при наявності помилки по CAN
+	
+	
+uint8_t button_push_pedal = 0;
+uint8_t button_push_pedal_ = 0;
+uint8_t button_push_pedal_sent = 0;
+uint8_t button_push_CHIP = 0;
+uint8_t button_push_CHIP_sent = 0;
+	
+uint8_t button_push_SPRAY = 0;
+uint8_t stateButtSPRAY = 0;
+	
+uint8_t button_push_pedal_sent_prev = 0;
+	
+uint32_t 	tim_pedal_transmit = 0;
+uint32_t time_button = 0;
+uint32_t time_pedal_on = 0;
+	
+uint16_t adcResult = 0; // дані, які отримано з АЦП 12-бітного
+uint8_t dataResultL = 0; // дані, які приведено до АЦП 8-бітного
+uint8_t dataResultM = 0; // дані, які приведено до АЦП 8-бітного
 
-		stateChairDown = dataChairBuffRx [2]; // змінна, яка визначає стан кнопки CHAIR DOWN / КРІСЛО ВНиЗ
-		stateChairUp = dataChairBuffRx [3]; // змінна, яка визначає стан кнопки CHAIR UP / КРІСЛО ВВЕРХ
-		stateBackrestUp = dataChairBuffRx [4]; // змінна, яка визначає стан кнопки BACKREST UP / СПиНКА ВВЕРХ
-		stateBackrestDown = dataChairBuffRx [5]; // змінна, яка визначає стан кнопки BACKREST DOWN / СПиНКА ВНиЗ
-		stateSpittoon = dataChairBuffRx [6]; // змінна, яка визначає стан кнопки SPITTOON / СПЛЬОВУВАННЯ
-		stateA = dataChairBuffRx [7]; // змінна, яка визначає стан кнопки A
-		stateB = dataChairBuffRx [8]; // змінна, яка визначає стан кнопки В
-		stateLightOn = dataChairBuffRx [9]; // змінна, яка визначає стан кнопки LIGHT ON / СВІТиЛЬНиК
-		stateWaterF = dataChairBuffRx [10]; // змінна, яка визначає стан кнопки WATER F / НАПОВНЕННЯ СКЛЯНКи
-		stateWaterS = dataChairBuffRx [11]; // змінна, яка визначає стан кнопки WATER S / ЗМиВ ПЛЮВАЛЬНиЦІ
+uint32_t adcResultdiv = 0;
+uint32_t adcResultmn = 0;
+
+uint32_t time_state_CAN_ = 0;
+
+uint8_t button_push_pedal_state = 0;
+uint8_t prev_state_pedal_on_off  = 0;
+
+uint8_t start_instrument = 0;
+
+/* Робота з повідомленням про поточний стан кнопок data_Bien_Air*/
+/* Робота з повідомленням про поточний стан кнопок data_Bien_Air*/
+void decodeBienAirBuffRx (uint32_t *dataBienAirBuffRx) // робота з прийнятим повідомленням data_Bien_Air
+{	
+	// Перезапис даних із буфера data_Bien_Air у змінні
+	index_F = dataBienAirBuffRx [0]; // перша частина індексу посилки для chair
+	index_L = dataBienAirBuffRx [1]; // друга частина індексу посилки для chair
+	data_chair = dataBienAirBuffRx [2]; // перша частина субіндексу посилки для chair
+	data_light_water_chair = dataBienAirBuffRx [3]; // друга частина субіндексу посилки для chair
+	subindex_F = dataBienAirBuffRx [4]; // дані про функції крісла HOME POSITION, CHAIR UP, CHAIR DOWN, BACKREST UP, BACKREST DOWN, SPITTON, MEMORY1, MEMORY2
+	subindex_L = dataBienAirBuffRx [5]; //  дані про функції крісла MEMORY3, світильник LIGHT, плювальницю WATER F, WATER S
+	data_reserved = dataBienAirBuffRx [6]; // резервний байт
+	data_res_surgery = dataBienAirBuffRx [7]; // резервний байт
 
 		/*Формування стану виходів мікроконтролера для керування стоматологічним кріслом*/
-		
-		/*Стан кнопки CHAIR DOWN / КРІСЛО ВНиЗ*/
-		if (stateChairDown == 0x10)
+		/*Стан кнопки HOME POSITION / 0 ПОЗИЦІЯ*/
+		if (data_chair == 0x01 || data_chair == 0x04)
 		{
-			ChairDownSet (); // вихід мікроконтролера в 1
+			ChairDownSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateChairDown == 0x11)
+		else 
 		{
 			ChairDownReset (); // вихід мікроконтролера в 0
-		}
+		}	
 		
-		/*Стан кнопки CHAIR UP / КРІСЛО ВВЕРХ*/
-		if (stateChairUp == 0x20)
+		/* Стан кнопки CHAIR UP / КРІСЛО ВВЕРХ*/
+		if (data_chair == 0x02)
 		{
-			ChairUpSet (); // вихід мікроконтролера в 1 
+			ChairUpSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateChairUp == 0x21)
+		else
 		{
-			ChairUpReset (); // вихід мікроконтролера в 0	
-		}		
-		
-		/*Стан кнопки BACKREST UP / СПиНКА ВВЕРХ*/
-		if (stateBackrestUp == 0x30)
+			ChairUpReset (); // вихід мікроконтролера в 0
+		}	
+	
+//		/* Стан кнопки CHAIR DOWN / КРІСЛО ВНИЗ*/
+//		if (data_chair == 0x04)
+//		{
+//			ChairDownSet (); // вихід мікроконтролера в 1		
+//		}
+//		else
+//		{
+//			ChairDownReset (); // вихід мікроконтролера в 0
+//		}		
+
+		/* Стан кнопки BACKREST UP / СПИНКА ВВЕРХ*/
+		if (data_chair == 0x08)
 		{
-			BackrestUpSet (); // вихід мікроконтролера в 1
+			BackrestUpSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateBackrestUp == 0x31)
+		else
 		{
 			BackrestUpReset (); // вихід мікроконтролера в 0
-		}				
-		
-		/*Стан кнопки BACKREST DOWN / СПиНКА ВНиЗ*/
-		if (stateBackrestDown == 0x40)
+		}		
+
+		/* Стан кнопки BACKREST DOWN / СПИНКА ВНИЗ*/
+		if (data_chair == 0x10)
 		{
-			BackrestDownSet (); // вихід мікроконтролера в 1
+			BackrestDownSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateBackrestDown == 0x41)
+		else
 		{
-			BackrestDownReset (); // вихід мікроконтролера в 0	
+			BackrestDownReset (); // вихід мікроконтролера в 0
 		}	
-		
-		/*Стан кнопки SPITTOON / СПЛЬОВУВАННЯ*/
-		if (stateSpittoon == 0x50)
+
+		/* Стан кнопки SPITTOON / СПЛЬОВУВАННЯ*/
+		if (data_chair == 0x20)
 		{
-			SpittoonSet (); // вихід мікроконтролера в 1
+			SpittoonSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateSpittoon == 0x51)
+		else
 		{
-			SpittoonReset (); // вихід мікроконтролера в 0	
-		}
-		
-//		/*Стан кнопки A*/
-//		if (stateA == 0x60)
-//		{
-//			ASet (); // вихід мікроконтролера в 1
-//		}
-//		else if (stateA == 0x61)
-//		{
-//			AReset (); // вихід мікроконтролера в 0
-//		}
-		
-//		/*Стан кнопки B*/
-//		if (stateB == 0x70)
-//		{
-//			BSet (); // вихід мікроконтролера в 1
-//		}
-//		else if (stateB == 0x71)
-//		{
-//			BReset (); // вихід мікроконтролера в 0	
-//		}
-		
-		/* Формування стану виходів мікроконтролера для керування станом кнопок LIGHT ON, WATER F та WATER S для контролеру гідроблоку А120М*/	
-		
-		/*Стан кнопки LIGHT ON / СВІТиЛЬНиК*/
-		if (stateLightOn == 0x81)
+			SpittoonReset (); // вихід мікроконтролера в 0
+		}			
+
+		/* Стан кнопки MEMORY 1 / ПРОГРАМА 1*/
+		if (data_chair == 0x40)
 		{
-			LightONSet (); // вихід мікроконтролера в 1
+			Memory1Set (); // вихід мікроконтролера в 1		
 		}
-		else if (stateLightOn == 0x84)
+		else
+		{
+			Memory1Reset (); // вихід мікроконтролера в 0
+		}	
+
+		/* Стан кнопки MEMORY 2 / ПРОГРАМА 2*/
+		if (data_chair == 0x80)
+		{
+			Memory2Set (); // вихід мікроконтролера в 1		
+		}
+		else
+		{
+			Memory2Reset (); // вихід мікроконтролера в 0
+		}
+
+//		/* Стан кнопки MEMORY 3 / ПРОГРАМА 3*/
+//		if ((data_light_water_chair & 0x01) == 0x01)
+//		{
+//			Memory3Set (); // вихід мікроконтролера в 1		
+//		}
+//		else
+//		{
+//			Memory3Reset (); // вихід мікроконтролера в 0
+//		}	
+		
+		/* Стан кнопки LIGHT ON / СВІТИЛЬНИК*/
+		if (data_light_water_chair == 0x02)
+		{
+			LightONSet (); // вихід мікроконтролера в 1		
+		}
+		else
 		{
 			LightONReset (); // вихід мікроконтролера в 0
-		}	
-		
-		/*Стан кнопки WATER F / НАПОВНЕННЯ СКЛЯНКи*/
-		if (stateWaterF == 0x82)
-		{
-			WaterFSet (); // вихід мікроконтролера в 1
 		}
-		else if (stateWaterF == 0x85)
+
+		/* Стан кнопки WATER S / ЗМИВ ПЛЮВАЛЬНИЦІ*/
+		if (data_light_water_chair == 0x04)
 		{
-			WaterFReset (); // вихід мікроконтролера в 0
-		}	
-		
-		/*Стан кнопки WATER S / ЗМиВ ПЛЮВАЛЬНиЦІ*/
-		if (stateWaterS == 0x83)
-		{
-			WaterSSet (); // вихід мікроконтролера в 1
+			WaterSSet (); // вихід мікроконтролера в 1		
 		}
-		else if (stateWaterS == 0x86)
+		else
 		{
 			WaterSReset (); // вихід мікроконтролера в 0
-		}						
-  }
-  else if (dataChairCalcCRC != dataChairRxCRC || dataChairRxCRC == 0x00) // виконується якщо виникли проблеми на лінії - частина даних втрачена
+		}
+
+		/* Стан кнопки WATER F / НАПОВНЕННЯ СКЛЯНКИ*/
+		if (data_light_water_chair == 0x08)
+		{
+			WaterFSet (); // вихід мікроконтролера в 1		
+		}
+		else
+		{
+			WaterFReset (); // вихід мікроконтролера в 0
+		}				
+}
+
+void decodeBienAirBuffHolder (uint32_t *dataBienAirBuffHolder) // робота з прийнятим повідомленням data_Bien_Air
+{
+	holder_state = dataBienAirBuffHolder [4];
+	
+	if (holder_state == 0xFF)
 	{
-		dataChairAnswerBuffTx [0] = 0x16;
-		dataChairAnswerBuffTx [1] = 0x06;
-		dataChairAnswerBuffTx [2] = 0x00; // в посилці надсилати 0x00
-		dataChairAnswerBuffTx [3] = 0x00; // в посилці надсилати 0x00
-		dataChairAnswerBuffTx [4] = 0xFF;		
-		data_chair_NOT_OK = 1; // перехід до стану, коли світлодіод мигає із фіксованою частотою
-		CAN_status_OK = 0; // світлодіод, що сигналізує про передачу даних по CAN - мигає із фіксованою частотою
+	  pedal_state = 0;
+	}
+	else if (holder_state == 0x03)
+	{
+		pedal_state = 1;
+	}		
+	else if (holder_state == 0x04)
+	{
+		pedal_state = 3;
+	}
+	else
+	{
+		pedal_state = 2;
 	}
 }
 /* USER CODE END 0 */
@@ -337,16 +321,7 @@ int main(void)
   MX_ADC2_Init();
   MX_CAN_Init();
   /* USER CODE BEGIN 2 */
-	uint32_t timCanRxDataChairNOTOK = 0; // таймер, який призначений для індикації помилки по CAN
-	uint32_t tim_data_chair_ok = 0; // таймер, який використовується для відліку часу роботи із світлодіодом	
-	uint32_t time_error_LED = 0; // таймер, який використовується для мигання свтлодіодом при помилці по CAN - в буфері data_chair_answer crc заповнено 0
-	uint32_t tim_data_chair_answer = 0; // таймер, який використовується для відліку часу по передачі буфера data_chair_answer
-	uint32_t tim_CAN_NOT_OK = 0; // таймер, який використовується для відліку часу на прийом першої посилки data_chair
-	uint32_t tim_CAN_error = 0; //таймер для відліку 3с на початку роботи системи
-	uint32_t timeRemove = 0; // відлік часу для обнулення вхідного буфера по CAN
-	uint32_t time_button = 0;// таймер для опитування кнопок
-	uint32_t time_pedal_on = 0; // таймер для перезаписування буфера про стан кнопки
- 
+
  // Ініціалізація CAN
  HAL_CAN_Init (&hcan);
  
@@ -371,46 +346,49 @@ int main(void)
  RxHeader.DLC = 8;
  HAL_Delay(10);	
  
+ HAL_Delay (2000);
+ 
+ HAL_ADC_Start (&hadc1); // старт АЦП
+ HAL_ADC_PollForConversion (&hadc1, 100); // АЦП запускає перетворення даних кожні 100мс
+ HAL_ADC_Stop (&hadc1);
+
+ start_instrument = 1;
+ 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
-  {
-		// Створення віддаленого репозиторію 21.01.2025
-			/* Прийом даних data_chair*/
-		HAL_CAN_GetRxMessage (&hcan, CAN_RX_FIFO0, &RxHeader, canRxBuffer); 
-	  if (RxHeader.StdId == 0x51) // прийом буфера data_chair - 1 частина посилки
+  {	
+		/* Прийом даних data_Bien_Air*/
+		HAL_CAN_GetRxMessage (&hcan, CAN_RX_FIFO0, &RxHeader, canRxBuffer); // прийом даних
+	  if (RxHeader.StdId == 0x28B) // прийом буфера data_Bien_Air
 	  {
 	    for (len=0; len<8; len++)
-			dataChairBuffRx [len] = canRxBuffer [len];  // перезапис даних із mailbox у буфер dataChairBuffRx (1 частина посилки), якщо це посилка з потрібним Id
+			dataBienAirBuffRx [len] = canRxBuffer [len];  // перезапис даних із mailbox у буфер dataBienAirBuffRx, якщо це посилка з потрібним Id
+ 			decodeBienAirBuffRx (dataBienAirBuffRx); // декодування вхідної посилки
+			state_CAN = 1;
 	  }
-	  else if (RxHeader.StdId == 0x52) // прийом буфера data_chair - 2 частина посилки
-	  {
-	    for (len=0; len<8; len++)
-	    dataChairBuffRx [len+8] = canRxBuffer [len]; // перезапис даних із mailbox у буфер dataChairBuffRx (2 частина посилки), якщо це посилка з потрібним Id	
-			state_data_chair = 1; // прапорець, який використовується для переходу до формування буфера data_chair_answer	
-			decodeDataChairBuffRx (dataChairBuffRx);	// зверненння до функції обробки буфера data_chair	
-    }
-		if (RxHeader.StdId == 0x81) // прийом буфера data_pedal_on_off
+		if (RxHeader.StdId == 0x018A)
 		{
-	    for (len=0; len<8; len++)
-			dataPedalONOFF [len] = canRxBuffer [len];  // перезапис даних із mailbox у буфер data_pedal_on_off, якщо це посилка з потрібним Id
-			flag_rx_a025 = 1;	
+			for (len=0; len<8; len++)
+			dataBienAirBuffHolder [len] = canRxBuffer [len];
+			decodeBienAirBuffHolder (dataBienAirBuffHolder);
 		}
+		
 
-if (HAL_GetTick () - tim_CAN_NOT_OK >= 100) // таймер, який відраховує 3с від ввімкнення живлення, якщо немає прийому даних data_chair
+if (HAL_GetTick () - time_state_CAN >= 100) // таймер, який відраховує 3с від ввімкнення живлення, якщо немає прийому даних data_Bien_Air
 {	
-	tim_CAN_NOT_OK = HAL_GetTick (); // для відліку часу використано системний таймер
-	if (state_data_chair == 0) // посилка data_chair не отримана - помилка з'єднання
+	time_state_CAN = HAL_GetTick (); // для відліку часу використано системний таймер
+	if (state_CAN == 0) // посилка data_Bien_Air не отримана - помилка з'єднання
 	{
 		tim_CAN_error ++;  // початук відліку часу для оцінки роботи CAN
-		if (tim_CAN_error >= 30) // відраховуємо 3с
+		if (tim_CAN_error >= 50) // відраховуємо 5с
 		{
-			data_chair_NOT_OK = 1; // помилка при прийомі даних
+			data_CAN_NOT_OK = 1; // помилка при прийомі даних
 		}
 	}
-  if (state_data_chair == 1) // посилка data_chair отримана
+  if (state_CAN == 1) // посилка data_Bien_Air отримана
   {
 		tim_CAN_error = 0; // обнулення таймера, який відраховує 3с
 	}
@@ -421,18 +399,18 @@ if (HAL_GetTick () - tim_data_chair_ok >= 100) // обновлення стан�
 	tim_data_chair_ok = HAL_GetTick(); // для відліку часу використано системний таймер
 	timeRemove++;
 	
-	if (data_chair_OK == 1 && state_data_chair == 1) // якщо отримано буфер data_chair та/або відправлено змінну data_chair_answer
+	if (state_CAN == 1 && state_masage == 1) // якщо отримано буфер data_Bien_Air
 	{
 		ErrorLEDReset (); // ввімкнення світлодіода Error - вимкнено - є передача даних по CAN 
 	}
 	
-	if (data_chair_NOT_OK == 1) // втрата даних / помилка на лінії CAN - в буфері data_chair_answer crc заповнено 0
+	if (data_CAN_NOT_OK == 1) // втрата даних / помилка на лінії CAN
 	{
-		timCanRxDataChairNOTOK++;
-		if (timCanRxDataChairNOTOK >= 30)
+		timCanRxDataBienAirNOTOK++;
+		if (timCanRxDataBienAirNOTOK >= 30)
 		{
-		data_chair_OK = 0;
-		time_error_LED ++; // запускаємо таймер, який починає відлік часу, який відведено на прийом / передачу даних
+		state_CAN = 0;
+		time_error_LED ++; // запускаємо таймер, який починає відлік часу для роботи із світлодіодами
 		if (time_error_LED  < 5) // частота мигання світлодіода - 500мс
 		{
 			ErrorLEDSet (); // ввімкнення світлодіода, що сигналізує про роботу CAN
@@ -448,252 +426,374 @@ if (HAL_GetTick () - tim_data_chair_ok >= 100) // обновлення стан�
 	 }
 	}
 	
-	if (CAN_status_OK == 1)
+	if (state_CAN == 1)
 	{
 		StatusLEDSet (); // світлодіод Status LED ввімкнуто
 	}
-	else if (CAN_status_OK == 0)
+	else if (state_CAN == 0)
 	{
-		timeStatus++;
-		if (timeStatus == 5)
+		timeStatusCAN++;
+		if (timeStatusCAN == 5)
 		{
 			StatusLEDReset (); // світлодіод Status LED вимкнуто
 		}
 	}	
-}
-	
+}	
 
 if (HAL_GetTick () - time_button >= 50)
 {
 	time_button = HAL_GetTick ();
 	
-	//Прийом даних з АЦП / ADC1
+		//Прийом даних з АЦП / ADC1
 	HAL_ADC_Start (&hadc1); // старт АЦП
 	HAL_ADC_PollForConversion (&hadc1, 100); // АЦП запускає перетворення даних кожні 100мс
 	adcResult = HAL_ADC_GetValue (&hadc1); // дані, які отримано з АЦП 12-бітного
-	dataResult = adcResult >> 4;  // дані, які приведено до АЦП 8-бітного
+	adcResult >>= 1;
 	HAL_ADC_Stop (&hadc1);	// зупинка АЦП
-	
-	
-	if (flag_rx_a025 == 1) // обробка стану педалі по прийому даних з А025
+	if (adcResult <= 300)
 	{
-		if (dataPedalONOFF [2] == 0x80)
-		{
-			CoagReset ();
-		}
-		else if (dataPedalONOFF [2] == 0x81)
-		{
-			CoagSet ();
-		}		
+		adcResult = 300;
+		adcResultmn = 300;
 	}
-	 
-  if (flag_rx_a025 == 0) // обробка стану педалі по обробці даних з CAN контролера крісла
-	{
+	
+if (pedal_state == 1)
+{
 	//Стан кнопок для керування роботою багатофункційної педалі - Pedal_ON/OFF, CHIP та SPRAY
 	if (readButtonPedalONOFF () == 1) // стан кнопки Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ.
 	{
 		button_push_pedal = 1;
 	}
-	else
+	else 
 	{
 		button_push_pedal = 0;
 	}
+	}
 		
-	if (button_push_pedal == 0)
-		{
-			button_push_pedal_sent = 0x73; // функція Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ. - вимкнута OFF
-			CoagReset ();
-		}
-	else if (button_push_pedal == 1)
-		{
-		if (HAL_GetTick () - time_pedal_on >= 50)
-		{
-			time_pedal_on = HAL_GetTick ();
-			button_push_pedal_sent = 0x71; // функція Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ. - ввімкнута ON
-			CoagSet ();
-		}
-		}	
+if (pedal_state == 2)
+{
+	//Стан кнопок для керування роботою багатофункційної педалі - Pedal_ON/OFF, CHIP та SPRAY
+	if ((readButtonPedalONOFF () == 1) && (adcResult >= 320)) // стан кнопки Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ.
+	{
+		button_push_pedal = 1;
+	if (adcResult <= 300)
+	{
+		adcResultmn = 300;
+	}
+	else if (adcResult > 300)
+	{	
+	adcResultmn = adcResult;
 	}
 	
+	dataResultL = adcResultmn;	
+	dataResultM = adcResultmn >> 8;  // дані, які приведено до АЦП 8-бітного
+	}
+	else if ((readButtonPedalONOFF () == 0) || (adcResult < 320)) 
+	{
+		button_push_pedal = 0;
+		dataResultL = adcResultmn;	
+		dataResultM = adcResultmn >> 8;
+	}
+	}
+
+	
+if (pedal_state == 3)
+{
+	//Стан кнопок для керування роботою багатофункційної педалі - Pedal_ON/OFF, CHIP та SPRAY
+	if (readButtonPedalONOFF () == 1) //&& (adcResult >= 320)) // стан кнопки Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ.
+	{
+		button_push_pedal = 1;
+	}
+	else if (readButtonPedalONOFF () == 0) //|| (adcResult < 320))
+	{
+		button_push_pedal = 0;
+	}				
+	}	
+					
 	if (readButtonCHIP () == 1) // стан кнопки CHIP / ПРОДУВКА
 	{
-		button_push_CHIP = 1;
+		button_push_CHIP = 1; // функція СHIP / ПРОДУВКА - увімкнута ON
 	}
 	else
 	{
-		button_push_CHIP = 0;
+		button_push_CHIP = 0; // функція СHIP / ПРОДУВКА - вимкнута OFF
 	}
-	if (button_push_CHIP == 0)
-	{
-		button_push_CHIP_sent = 0x74; // функція CHIP / ПРОДУВКА - вимкнута OFF
-	}
-	else if (button_push_CHIP == 1)
-	{
-		button_push_CHIP_sent = 0x72; // функція Pedal_ON/OFF / Педаль_ВКЛ./ВиКЛ. - ввімкнута ON
-	}	
 	
-
-	if (readButtonSPRAY () == 1) // стан кнопки SPRAY / СПРЕЙ
+	if (readButtonSPRAY () == 1) // стан кнопки CHIP / ПРОДУВКА
 	{
-		if (stateButtSPRAY == 0)
-		{
-			if (butto_push_SPRAY < 1)
-			{
-				butto_push_SPRAY ++;
-			}
-			else if (butto_push_SPRAY > 0)
-			{
-				butto_push_SPRAY --;
-			}
-		}
-		stateButtSPRAY = 1;	
+		button_push_SPRAY = 1; // функція СHIP / ПРОДУВКА - увімкнута ON
 	}
 	else
 	{
-		stateButtSPRAY = 0;
+		button_push_SPRAY = 0; // функція СHIP / ПРОДУВКА - вимкнута OFF
 	}
 
-	if (butto_push_SPRAY == 0)
+button_BienAir = 0x00;
+if (button_push_SPRAY == 1)
+{
+	button_BienAir = 0x08;
+}	
+
+if (button_push_CHIP == 1)
+{
+	button_BienAir = 0x04;
+	if (button_push_SPRAY==1)
 	{
-		button_push_SPRAY_sent = 0x2D; // функція SPRAY / СПРЕЙ вимкнута OFF
+		button_BienAir = 0x0C;
 	}
-	else if (butto_push_SPRAY == 1)
+	if (button_push_pedal == 1)
 	{
-		button_push_SPRAY_sent = 0x2B; // функція SPRAY / СПРЕЙ ввімкнута ON	
-	}
-				
-	if (button_push_pedal_sent == 0x71)
-	{
-		// Формування буфера data_pedal - стан педалі	
-		dataPedalBuffTx [0] = 0x16;
-		dataPedalBuffTx [1] = 0x07;
-		dataPedalBuffTx [2] = 0x71;
-		dataPedalBuffTx [3] = dataResult;
-		dataPedalBuffTx [4] = button_push_CHIP_sent;
-		dataPedalBuffTx [5] = 0x00;
-		dataPedalBuffTx [6] = 0x00;
-		dataPedalBuffTx [7] = 0xFF;	
-		}
-	else if (button_push_pedal_sent == 0x73)
-	{
-		// Формування буфера data_pedal - стан педалі	
-		dataPedalBuffTx [0] = 0x16;
-		dataPedalBuffTx [1] = 0x07;
-		dataPedalBuffTx [2] = 0x73;
-		dataPedalBuffTx [3] = 0x00;
-		dataPedalBuffTx [4] = button_push_CHIP_sent;
-		dataPedalBuffTx [5] = 0x00;
-		dataPedalBuffTx [6] = 0x00;
-		dataPedalBuffTx [7] = 0xFF;
+	 button_BienAir = 0x14;
 	}
 }
-
-	if (HAL_GetTick () - tim_data_chair_answer >= 100) // передача даних кожні 100мс
+	
+if (button_push_pedal == 1)
+{
+	button_BienAir = 0x10;
+	if (button_push_SPRAY == 1)
 	{
-		tim_data_chair_answer = HAL_GetTick (); // для розрахунку часу використано системний таймер
-
-	if (button_push_pedal_sent == 0x71 && flag_rx_a025 != 1)
-	{		
-			len_pedal = 3;
-			for (len_pedal = 3; len_pedal > 0; len_pedal --)
-			{
-			// Передача буфера data_pedal				
-			TxHeader.StdId = 0x71;
-			TxHeader.RTR = CAN_RTR_DATA;
-			TxHeader.IDE = CAN_ID_STD;
-			TxHeader.DLC = 8;
-			TxHeader.ExtId = 0;
-
-			canTxBuffer[0] = dataPedalBuffTx [0];
-			canTxBuffer[1] = dataPedalBuffTx [1];
-			canTxBuffer[2] = dataPedalBuffTx [2];
-			canTxBuffer[3] = dataPedalBuffTx [3];
-			canTxBuffer[4] = dataPedalBuffTx [4];
-			canTxBuffer[5] = dataPedalBuffTx [5];
-			canTxBuffer[6] = dataPedalBuffTx [6];
-			canTxBuffer[7] = dataPedalBuffTx [7];	
-			
-			HAL_CAN_AddTxMessage (&hcan, &TxHeader, canTxBuffer, &TxMailBox);			
-			HAL_Delay (10);				
-		}
-	}
-	
-	if (button_push_pedal_sent == 0x73 && flag_rx_a025 != 1)
-	{		
-			len_pedal = 3;
-			for (len_pedal = 3; len_pedal > 0; len_pedal --)
-			{
-			// Передача буфера data_pedal				
-			TxHeader.StdId = 0x71;
-			TxHeader.RTR = CAN_RTR_DATA;
-			TxHeader.IDE = CAN_ID_STD;
-			TxHeader.DLC = 8;
-			TxHeader.ExtId = 0;
-
-			canTxBuffer[0] = dataPedalBuffTx [0];
-			canTxBuffer[1] = dataPedalBuffTx [1];
-			canTxBuffer[2] = dataPedalBuffTx [2];
-			canTxBuffer[3] = dataPedalBuffTx [3];
-			canTxBuffer[4] = dataPedalBuffTx [4];
-			canTxBuffer[5] = dataPedalBuffTx [5];
-			canTxBuffer[6] = dataPedalBuffTx [6];
-			canTxBuffer[7] = dataPedalBuffTx [7];	
-			
-			HAL_CAN_AddTxMessage (&hcan, &TxHeader, canTxBuffer, &TxMailBox);			
-			HAL_Delay (10);				
-		}
-	}		
-}							
-	
-	if (HAL_GetTick () - tim_data_answer >= 100) // передача даних кожні 100мс
-	{
-		tim_data_answer = HAL_GetTick (); // для розрахунку часу використано системний таймер
-	
-		
-		if (state_data_chair == 1)
+		button_BienAir = 0x18;
+		if (button_push_CHIP == 1)
 		{
-			// Передача буфера data_chair_answer				
-			TxHeader.StdId = 0x61;
-			TxHeader.RTR = CAN_RTR_DATA;
-			TxHeader.IDE = CAN_ID_STD;
-			TxHeader.DLC = 8;
-			TxHeader.ExtId = 0;
-
-			canTxBuffer[0] = dataChairAnswerBuffTx [0];
-			canTxBuffer[1] = dataChairAnswerBuffTx [1];
-			canTxBuffer[2] = dataChairAnswerBuffTx [2];
-			canTxBuffer[3] = dataChairAnswerBuffTx [3];
-			canTxBuffer[4] = dataChairAnswerBuffTx [4];
-			canTxBuffer[5] = 0x00;
-			canTxBuffer[6] = 0x00;
-			canTxBuffer[7] = 0x00;	
-			
-			HAL_CAN_AddTxMessage (&hcan, &TxHeader, canTxBuffer, &TxMailBox);			
-			HAL_Delay (10);				
-		}
-		
-			TxHeader.StdId = 0x99;
-			TxHeader.RTR = CAN_RTR_DATA;
-			TxHeader.IDE = CAN_ID_STD;
-			TxHeader.DLC = 8;
-			TxHeader.ExtId = 0;
-
-			canTxBuffer[0] = 0x16;
-			canTxBuffer[1] = 0x99;
-			canTxBuffer[2] = button_push_SPRAY_sent;
-			canTxBuffer[3] = 0x00;
-			canTxBuffer[4] = 0x00;
-			canTxBuffer[5] = 0x00;
-			canTxBuffer[6] = 0x00;
-			canTxBuffer[7] = 0xFF;	
-			
-			HAL_CAN_AddTxMessage (&hcan, &TxHeader, canTxBuffer, &TxMailBox);			
-			HAL_Delay (10);
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
+			button_BienAir = 0x1C;
 		}
 	}
+}
+}
+
+if (HAL_GetTick () - time_state_CAN_ >= 90) // таймер, який відраховує 3с від ввімкнення живлення, якщо немає прийому даних data_Bien_Air
+{	
+	time_state_CAN_ = HAL_GetTick (); // для відліку часу використано системний таймер
+	
+	if (start_instrument == 1)
+	{
+				// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = 0x00; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення	
+		
+			start_instrument = 0;
+	}
+
+else
+{
+if (pedal_state_prev != pedal_state)
+{
+	if ((pedal_state == 2) && (pedal_state_prev  != 2) && (button_push_pedal == 1))
+	{
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x40; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x01; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+	}
+	
+	if ((pedal_state == 3) && (pedal_state_prev != 3) && (button_push_pedal == 1))
+	{
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+	}	
+	
+	if ((pedal_state == 1) && (pedal_state_prev != 1) && (button_push_pedal == 1))
+	{
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+	}
+	
+	pedal_state_prev = pedal_state;
+}
+
+if (prev_state_pedal_on_off != button_push_pedal)
+{
+	if ((button_push_pedal == 1) && (prev_state_pedal_on_off == 0) && (adcResult <= 320) && (pedal_state == 2))
+	{
+		
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x40; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x01; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = 0x00; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+	}
+	
+	if ((button_push_pedal == 1) && (prev_state_pedal_on_off == 0) && (adcResult > 320) && (pedal_state == 2))
+	{
+		
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x40; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x01; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = 0x00; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+	}
+		
+	if ((button_push_pedal == 1) && (prev_state_pedal_on_off == 0) && (pedal_state == 1))
+	{
+		
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = 0x00; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+		}
+	
+	if ((button_push_pedal == 1) && (prev_state_pedal_on_off == 0) && (pedal_state == 3))
+	{		
+			// Передача буфера data_pedal				
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // 0x9C; // значення 156 // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // 0x00; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = 0x00; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+		}
+	
+				prev_state_pedal_on_off = button_push_pedal;
+}
+
+if ((pedal_state == 2) && (pedal_state_prev == pedal_state) && (prev_state_pedal_on_off == button_push_pedal)) 
+{	
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = dataResultL; // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = dataResultM; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+}
+
+if ((pedal_state == 3) && (pedal_state_prev == pedal_state) && (prev_state_pedal_on_off == button_push_pedal))
+{	
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; //dataResultL; // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; //dataResultM; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+}
+
+if ((pedal_state == 1) && (pedal_state_prev == pedal_state) && (prev_state_pedal_on_off == button_push_pedal))
+{	
+			TxHeader.StdId = 0x060A;
+			TxHeader.RTR = CAN_RTR_DATA;
+			TxHeader.IDE = CAN_ID_STD;
+			TxHeader.DLC = 8;
+			TxHeader.ExtId = 0;
+
+			canTxBuffer[0] = 0x22; // ініціалізація читання/запису даних для плати платформи - фіксоване значення
+			canTxBuffer[1] = 0x30; // IDX LSB індекс повідомлення - молодший байт - фіксоване значення
+			canTxBuffer[2] = 0x20; // IDX MSB індекс повідомлення - старший байт - фіксоване значення
+			canTxBuffer[3] = 0x0E; // SubIndex - фіксоване значення
+			canTxBuffer[4] = 0x60; // CAN pedal Value LSB - дані з педалі молодший байт - дані!!!!!
+			canTxBuffer[5] = 0x02; // CAN pedal Value MSB - дані з педалі старший байт - дані!!!!!
+			canTxBuffer[6] = button_BienAir; // стан кнопок SPRAY/CHIP - дані!!!!!
+			canTxBuffer[7] = 0x00; // Reserved - фіксоване значення
+}
+}
+			HAL_CAN_AddTxMessage (&hcan, &TxHeader, canTxBuffer, &TxMailBox);	
+			HAL_Delay (10);
+}
+   /* USER CODE END WHILE */
+
+   /* USER CODE BEGIN 3 */
+}
   /* USER CODE END 3 */
 }
 
@@ -853,11 +953,11 @@ static void MX_CAN_Init(void)
 
   /* USER CODE END CAN_Init 1 */
   hcan.Instance = CAN1;
-  hcan.Init.Prescaler = 5;
+  hcan.Init.Prescaler = 2;
   hcan.Init.Mode = CAN_MODE_NORMAL;
   hcan.Init.SyncJumpWidth = CAN_SJW_1TQ;
-  hcan.Init.TimeSeg1 = CAN_BS1_13TQ;
-  hcan.Init.TimeSeg2 = CAN_BS2_2TQ;
+  hcan.Init.TimeSeg1 = CAN_BS1_8TQ;
+  hcan.Init.TimeSeg2 = CAN_BS2_1TQ;
   hcan.Init.TimeTriggeredMode = DISABLE;
   hcan.Init.AutoBusOff = DISABLE;
   hcan.Init.AutoWakeUp = DISABLE;

@@ -14,10 +14,14 @@ void BackrestDownSet (void); // кнопка BACKREST DOWN / СПИНКА ВНИ
 void BackrestDownReset (void); // кнопка BACKREST DOWN / СПИНКА ВНИЗ вимкнута
 void SpittoonSet (void); // кнопка SPITTOON / СПЛЬОВУВАННЯ ввімкнута
 void SpittoonReset (void); // кнопка SPITTOON / СПЛЬОВУВАННЯ вимкнута
-void ASet (void); // кнопка А ввімкнута
-void AReset (void); // кнопка А вимкнута
-//void BSet (void); // кнопка B ввімкнута
-//void BReset (void); // кнопка B вимкнута
+void Memory1Set (void); // кнопка MEMORY 1 / ПРОГРАМА 1 ввімкнута
+void Memory1Reset (void); // кнопка MEMORY 1 / ПРОГРАМА 1 вимкнута
+void Memory2Set (void); // кнопка MEMORY 2 / ПРОГРАМА 2 ввімкнута
+void Memory2Reset (void); // кнопка MEMORY 2 / ПРОГРАМА 2 вимкнута
+void HomePositionSet (void); // кнопка HOME POSITION / 0 ПОЗИЦІЯ ввімкнута
+void HomePositionReset (void); // кнопка HOME POSITION / 0 ПОЗИЦІЯ вимкнута
+void Memory3Set (void); // кнопка MEMORY 3 / ПРОГРАМА 3 ввімкнута
+void Memory3Reset (void); // кнопка MEMORY 3 / ПРОГРАМА 3 вимкнута
 
 void LightONSet (void); // кнопка LIGHT ON / СВІТИЛЬНИК ввімкнута
 void LightONReset (void); // кнопка LIGHT ON / СВІТИЛЬНИК вимкнута

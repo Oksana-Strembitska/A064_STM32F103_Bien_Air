@@ -57,24 +57,44 @@ void SpittoonReset (void)
 	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_8, GPIO_PIN_RESET); // кнопка SPITTOON / СПЛЬОВУВАННЯ вимкнута
 }
 
-void ASet (void)
+void Memory1Set (void)
 {
-	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET); // кнопка A ввімкнута
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_SET); // кнопка MEMORY 1 / ПРОГРАМА 1 ввімкнута
 }
 
-void AReset (void)
+void Memory1Reset (void)
 {
-	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_RESET); // кнопка A вимкнута
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_9, GPIO_PIN_RESET); // кнопка MEMORY 1 / ПРОГРАМА 1 вимкнута
 }
 
-void BSet (void)
+void Memory2Set (void)
 {
-	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_SET); // кнопка B ввімкнута
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_SET); // кнопка MEMORY 2 / ПРОГРАМА 2 ввімкнута
 }
 
-void BReset (void)
+void Memory2Reset (void)
 {
-	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_RESET); // кнопка B вимкнута
+	HAL_GPIO_WritePin(GPIOA, GPIO_PIN_10, GPIO_PIN_RESET); // кнопка MEMORY 2 / ПРОГРАМА 2 вимкнута
+}
+
+void HomePositionSet (void) // кнопка HOME POSITION / 0 ПОЗИЦІЯ ввімкнута
+{
+	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_SET); // кнопка HOME POSITION / 0 ПОЗИЦІЯ ввімкнута
+}
+
+void HomePositionReset (void) // кнопка HOME POSITION / 0 ПОЗИЦІЯ вимкнута
+{
+	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_RESET); // кнопка HOME POSITION / 0 ПОЗИЦІЯ вимкнута
+}
+
+void Memory3Set (void)
+{
+	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET); // кнопка MEMORY 3 / ПРОГРАМА 3 ввімкнута
+}
+
+void Memory3Reset (void)
+{
+	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_RESET); // кнопка MEMORY 3 / ПРОГРАМА 3 вимкнута
 }
 
 /* Керування станом кнопок WATER F, WATER S та LIGHT ON
